@@ -16,64 +16,104 @@ function stripHtml(input: string): string {
     .replace(/&amp;/g, "&").replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
 }
+
 function tag(xml: string, name: string): string {
   const re = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${name}>`, "i");
   const m = xml.match(re);
   return m ? stripHtml(m[1].replace(/<!\[CDATA\[|\]\]>/g, "")) : "";
 }
-export async function collectRss(): Promise<RssItem[]> {
+
+function parseRss(xml: string, source: string, category: string): RssItem[] {
+  const items = xml.match(/<item(?:\\s[^>]*)?>[\\s\\S]*?<\\/item>/gi) ?? [];
   const results: RssItem[] = [];
-  for (const feed of FEEDS) {
-    const url = "https://news.google.com/rss/search?q=" +
-      encodeURIComponent(feed.query) + "&hl=it&gl=IT&ceid=IT:it";
-    try {
-      const response = await fetch(url, {
-        headers: { "User-Agent": "WorldIntelligence/0.1 (+https://github.com/granchi0/World-Intelligence)" },
-        signal: AbortSignal.timeout(12000)
-      });
-      if (!response.ok) continue;
-      const xml = await response.text();
-  const items = xml.match(/<item>[\s\S]*?<\/item>/gi) ?? [];
-      for (const raw of items.slice(0, 15)) {
-        const title = tag(raw, "title");
-    const link = raw.match(/<link>([\s\S]*?)<\/link>/i)?.[1]?.trim() ?? "";
-        const pub = tag(raw, "pubDate");
-        const description = tag(raw, "description").slice(0, 1400);
-    if (!title || !/^https?:\/\//i.test(link)) continue;
-        results.push({
-          title, link, source: "Google News RSS",
-          publishedAt: pub ? new Date(pub).toISOString() : null,
-          description, category: feed.category
-        });
-      }
-    } catch { /* A failing feed must not stop other categories. */ }
+  for (const raw of items.slice(0, 15)) {
+    const title = tag(raw, "title");
+    const link = raw.match(/<link(?:\\s[^>]*)?>([\\s\\S]*?)<\\/link>/i)?.[1]?.trim() ?? "";
+    const pub = tag(raw, "pubDate");
+    const description = tag(raw, "description").slice(0, 1400);
+    if (!title || !/^https?:\\/\\//i.test(link)) continue;
+    results.push({
+      title, link, source,
+      publishedAt: pub && !Number.isNaN(Date.parse(pub)) ? new Date(pub).toISOString() : null,
+      description, category
+    });
   }
   return results;
 }
 
-
-export async function collectRssSearch(query: string): Promise<RssItem[]> {
-  const url = "https://news.google.com/rss/search?q=" +
-    encodeURIComponent(query) + "&hl=it&gl=IT&ceid=IT:it";
-  const response = await fetch(url, {
-    headers: { "User-Agent": "WorldIntelligence/0.1 (+https://github.com/granchi0/World-Intelligence)" },
-    signal: AbortSignal.timeout(15000)
+async function fetchFeed(url: string): Promise<Response> {
+  return fetch(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (compatible; WorldIntelligence/0.1; +https://github.com/granchi0/World-Intelligence)",
+      "Accept": "application/rss+xml, application/xml, text/xml, */*"
+    },
+    signal: AbortSignal.timeout(12000)
   });
-  if (!response.ok) throw new Error("RSS search failed: " + response.status);
-  const xml = await response.text();
-  const items = xml.match(/<item>[\s\S]*?<\/item>/gi) ?? [];
+}
+
+export async function collectRss(): Promise<RssItem[]> {
   const results: RssItem[] = [];
-  for (const raw of items.slice(0, 12)) {
-    const title = tag(raw, "title");
-    const link = raw.match(/<link>([\s\S]*?)<\/link>/i)?.[1]?.trim() ?? "";
-    const pub = tag(raw, "pubDate");
-    const description = tag(raw, "description").slice(0, 1400);
-    if (!title || !/^https?:\/\//i.test(link)) continue;
-    results.push({
-      title, link, source: "Google News RSS",
-      publishedAt: pub ? new Date(pub).toISOString() : null,
-      description, category: "Ricerca: " + query.slice(0, 80)
-    });
+  for (const feed of FEEDS) {
+    const q = encodeURIComponent(feed.query);
+    const candidates = [
+      { url: `https://news.google.com/rss/search?q=${q}&hl=it&gl=IT&ceid=IT:it`, source: "Google News RSS" },
+      { url: `https://www.bing.com/news/search?q=${q}&format=rss&setlang=it-IT`, source: "Bing News RSS" }
+    ];
+    for (const candidate of candidates) {
+      try {
+        const response = await fetchFeed(candidate.url);
+        if (!response.ok) continue;
+        const parsed = parseRss(await response.text(), candidate.source, feed.category);
+        if (parsed.length) {
+          results.push(...parsed);
+          break;
+        }
+      } catch {
+        // Prova la fonte alternativa per questa categoria.
+      }
+    }
   }
   return results;
+}
+
+export async function collectRssSearch(query: string): Promise<RssItem[]> {
+  const q = encodeURIComponent(query);
+  const candidates = [
+    {
+      url: `https://news.google.com/rss/search?q=${q}&hl=it&gl=IT&ceid=IT:it`,
+      source: "Google News RSS"
+    },
+    {
+      url: `https://www.bing.com/news/search?q=${q}&format=rss&setlang=it-IT`,
+      source: "Bing News RSS"
+    }
+  ];
+  const errors: string[] = [];
+  const combined: RssItem[] = [];
+  const seen = new Set<string>();
+
+  for (const candidate of candidates) {
+    try {
+      const response = await fetchFeed(candidate.url);
+      if (!response.ok) {
+        errors.push(`${candidate.source}: HTTP ${response.status}`);
+        continue;
+      }
+      const parsed = parseRss(await response.text(), candidate.source, "Ricerca: " + query.slice(0, 80));
+      for (const item of parsed) {
+        if (!seen.has(item.link)) {
+          seen.add(item.link);
+          combined.push(item);
+        }
+      }
+      if (combined.length >= 12) break;
+    } catch (error) {
+      errors.push(`${candidate.source}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  if (!combined.length && errors.length) {
+    throw new Error("Nessuna fonte RSS disponibile (" + errors.join("; ") + ")");
+  }
+  return combined.slice(0, 12);
 }
