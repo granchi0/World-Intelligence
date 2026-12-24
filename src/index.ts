@@ -184,11 +184,10 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
       }
       const recap = await createResearchRecap(env, query, output);
       await sendMessage(env, chatId, researchRecapMessage(query, recap));
-    } catch {
     } catch (error) {
       console.error("World Intelligence /cerca failed:", error instanceof Error ? error.message : String(error));
       await sendMessage(env, chatId, "La ricerca si è interrotta durante il recupero o l’elaborazione dei risultati. Ho registrato l’errore tecnico per poterlo correggere; riprova tra poco.");
-    }
+    } else {
     await sendMessage(env, chatId, "Comando non riconosciuto. Usa /help.");
   }
 }
