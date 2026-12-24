@@ -1,7 +1,7 @@
 import type { Env, TelegramUpdate, RssItem } from "./types";
 import { collectRss, collectRssSearch } from "./sources";
-import { summarizeBatch } from "./ai";
-import { answerCallback, articleMessage, sendMessage } from "./telegram";
+import { createResearchRecap, summarizeBatch } from "./ai";
+import { answerCallback, articleMessage, researchRecapMessage, sendMessage, sourcesMessage } from "./telegram";
 import { briefingSlot, localRomeParts } from "./util";
 
 async function ingest(env: Env): Promise<number> {
@@ -137,8 +137,21 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
       await sendMessage(env, chatId, `<b>WORLD INTELLIGENCE</b>\\nHo trovato ${rows.results.length} notizie:`);
       for (const row of rows.results) await sendMessage(env, chatId, articleMessage(row));
     }
-  } else if (/^\/cerca(?:@\w+)?(?:\s|$)/i.test(text)) {
-    const query = text.replace(/^\/cerca(?:@\w+)?/i, "").trim();
+  } else if (/^\\/fonti(?:@\\w+)?(?:\\s|$)/i.test(text)) {
+    const pattern = `Ricerca: % · chat ${chatId}`;
+    const latest = await env.DB.prepare(
+      "SELECT category FROM articles WHERE category LIKE ? ORDER BY discovered_at DESC LIMIT 1"
+    ).bind(pattern).first<{ category: string }>();
+    if (!latest) {
+      await sendMessage(env, chatId, "Non ho ancora fonti salvate per una tua ricerca. Prima usa /cerca seguito da un argomento.");
+      return;
+    }
+    const rows = await env.DB.prepare(
+      "SELECT title,source,url FROM articles WHERE category=? ORDER BY discovered_at DESC LIMIT 12"
+    ).bind(latest.category).all<{ title: string; source: string; url: string }>();
+    await sendMessage(env, chatId, rows.results.length ? sourcesMessage(rows.results) : "Non trovo più i collegamenti di quella ricerca.");
+  } else if (/^\\/cerca(?:@\\w+)?(?:\\s|$)/i.test(text)) {
+    const query = text.replace(/^\\/cerca(?:@\\w+)?/i, "").trim();
     if (!query) {
       await sendMessage(env, chatId, "Scrivi un argomento dopo il comando. Esempio: /cerca intelligenza artificiale");
       return;
@@ -147,7 +160,7 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
       await sendMessage(env, chatId, "La ricerca è troppo lunga. Riassumi l'argomento in massimo 180 caratteri.");
       return;
     }
-    await sendMessage(env, chatId, "<b>World Intelligence</b>\nSto cercando notizie sull'argomento: " + query);
+    await sendMessage(env, chatId, "<b>World Intelligence</b>\\nSto analizzando le notizie su: " + query);
     try {
       const found = await collectRssSearch(query);
       if (!found.length) {
@@ -155,16 +168,22 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
         return;
       }
       const enriched = await summarizeBatch(env, found);
-      const output = found.map((item, index) => {
+      const output = found.map((item) => {
         const ai = enriched.get(item.link);
         return {
-          id: index + 1, title: item.title, summary: ai?.summary ?? item.description ?? "",
-          source: item.source, url: item.link, category: item.category,
-          importance: ai?.importance ?? 0
+          title: item.title, summary: ai?.summary ?? item.description ?? "",
+          source: item.source, url: item.link
         };
       });
-      await sendMessage(env, chatId, "<b>Risultati della ricerca</b>\nHo trovato " + output.length + " notizie su: " + query);
-      for (const row of output) await sendMessage(env, chatId, articleMessage(row));
+      const searchedAt = new Date().toISOString();
+      const searchCategory = `Ricerca: ${query} · chat ${chatId}`;
+      for (const row of output) {
+        await env.DB.prepare(
+          "INSERT INTO articles (url,title,source,category,published_at,discovered_at,summary,importance) VALUES (?,?,?,?,?,?,?,0) ON CONFLICT(url) DO UPDATE SET title=excluded.title,source=excluded.source,category=excluded.category,discovered_at=excluded.discovered_at,summary=excluded.summary"
+        ).bind(row.url, row.title, row.source, searchCategory, null, searchedAt, row.summary).run();
+      }
+      const recap = await createResearchRecap(env, query, output);
+      await sendMessage(env, chatId, researchRecapMessage(query, recap));
     } catch {
       await sendMessage(env, chatId, "La ricerca non è riuscita: la fonte RSS non risponde o è temporaneamente irraggiungibile. Riprova tra poco.");
     }
