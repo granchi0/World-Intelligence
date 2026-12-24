@@ -115,12 +115,28 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
     await sendMessage(env, chatId,
       "<b>World Intelligence</b>\nLa tua agenzia stampa personale.\n\n" +
       "/briefing — ultime notizie raccolte\n/cerca argomento — ricerca e approfondimento (pipeline web in attivazione).");
-  } else if (/^\/briefing(\s|$)/i.test(text)) {
-    const rows = await env.DB.prepare(
+  } else if (/^\\/briefing(\\s|$)/i.test(text)) {
+    let rows = await env.DB.prepare(
       "SELECT id,title,summary,source,url,category,importance FROM articles ORDER BY discovered_at DESC LIMIT 8"
     ).all<any>();
-    if (!rows.results.length) await sendMessage(env, chatId, "Non ho ancora raccolto notizie. Riprova tra qualche minuto.");
-    else for (const row of rows.results) await sendMessage(env, chatId, articleMessage(row));
+    if (!rows.results.length) {
+      await sendMessage(env, chatId, "Non ci sono ancora notizie nel database. Avvio ora una raccolta delle fonti RSS: attendi qualche secondo.");
+      try {
+        await ingest(env);
+        rows = await env.DB.prepare(
+          "SELECT id,title,summary,source,url,category,importance FROM articles ORDER BY discovered_at DESC LIMIT 8"
+        ).all<any>();
+      } catch {
+        await sendMessage(env, chatId, "La raccolta non è riuscita. Potrebbe esserci un problema temporaneo con le fonti o con Gemini. Riprova più tardi.");
+        return;
+      }
+    }
+    if (!rows.results.length) {
+      await sendMessage(env, chatId, "Le fonti RSS non hanno restituito articoli. Riproverò al prossimo ciclo automatico.");
+    } else {
+      await sendMessage(env, chatId, `<b>WORLD INTELLIGENCE</b>\\nHo trovato ${rows.results.length} notizie:`);
+      for (const row of rows.results) await sendMessage(env, chatId, articleMessage(row));
+    }
   } else if (/^\/cerca\s+/i.test(text)) {
     await sendMessage(env, chatId, "La ricerca web approfondita è in fase di attivazione. Non voglio fornirti risposte non verificate o fingere di aver consultato fonti aggiornate.");
   } else {
