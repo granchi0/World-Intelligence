@@ -33,10 +33,10 @@ async function deliverBriefing(env: Env, date: string, slot: string): Promise<vo
     "INSERT OR IGNORE INTO briefing_runs (local_date,slot,started_at,status) VALUES (?,?,?,'running')"
   ).bind(date, slot, new Date().toISOString()).run();
   if (!claimed.meta.changes) return;
-  const windowHours = slot === "0645" ? 12 : 7;
+  const windowMinutes = slot === "0645" ? 705 : slot === "1400" ? 435 : 300;
   const rows = await env.DB.prepare(
     "SELECT id,title,summary,source,url,category,importance FROM articles WHERE sent_at IS NULL AND discovered_at >= datetime('now', ?) ORDER BY importance DESC, discovered_at DESC LIMIT 12"
-  ).bind(`-${windowHours} hours`).all<any>();
+  ).bind(`-${windowMinutes} minutes`).all<any>();
   const chatId = env.TELEGRAM_CHAT_ID;
   if (!chatId) {
     await env.DB.prepare("UPDATE briefing_runs SET status='skipped',completed_at=? WHERE local_date=? AND slot=?")
