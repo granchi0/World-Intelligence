@@ -187,7 +187,8 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
     } catch (error) {
       console.error("World Intelligence /cerca failed:", error instanceof Error ? error.message : String(error));
       await sendMessage(env, chatId, "La ricerca si è interrotta durante il recupero o l’elaborazione dei risultati. Ho registrato l’errore tecnico per poterlo correggere; riprova tra poco.");
-    } else {
+    }
+  } else {
     await sendMessage(env, chatId, "Comando non riconosciuto. Usa /help.");
   }
 }
