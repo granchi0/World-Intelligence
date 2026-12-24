@@ -39,3 +39,48 @@ export async function summarizeBatch(env: Env, items: RssItem[]): Promise<Map<st
   } catch { /* Preserve RSS articles; synthesis is optional on transient failure. */ }
   return output;
 }
+
+
+export async function createResearchRecap(
+  env: Env,
+  query: string,
+  items: Array<{ title: string; summary: string; source: string }>
+): Promise<string> {
+  const fallback = items.map((item, index) =>
+    `${index + 1}. ${item.title}\n${item.summary || "Dettagli non sufficienti nella scheda RSS."}`
+  ).join("\n\n");
+  if (!env.GEMINI_API_KEY || !items.length) return fallback.slice(0, 3400);
+
+  const model = env.GEMINI_MODEL || "gemini-2.5-flash";
+  const prompt = [
+    "Sei il caporedattore di World Intelligence. Scrivi in italiano un unico recap giornalistico leggibile per Telegram.",
+    "Integra tutte le notizie fornite in un testo coerente, non una lista di schede separate.",
+    "Raggruppa i temi collegati, spiega cosa è successo, perché conta e quali sviluppi o conseguenze emergono.",
+    "Distingui fatti confermati, dichiarazioni e aspetti ancora incerti. Non aggiungere informazioni esterne e non inventare nessi causali.",
+    "Evita ripetizioni, punteggi di rilevanza, formule generiche e introduzioni prolisse.",
+    "Usa brevi sezioni con titoletti in testo semplice. Massimo 3000 caratteri. Non includere URL o un elenco di fonti: saranno disponibili con il comando /fonti.",
+    "Argomento richiesto: " + query,
+    "Materiale raccolto:\n" + JSON.stringify(items)
+  ].join("\n\n");
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.25, maxOutputTokens: 1100 }
+        }),
+        signal: AbortSignal.timeout(25000)
+      }
+    );
+    if (!response.ok) return fallback.slice(0, 3400);
+    const data = await response.json() as any;
+    const recap = data.candidates?.[0]?.content?.parts?.map((part: any) => part.text ?? "").join("").trim();
+    return recap ? recap.slice(0, 3400) : fallback.slice(0, 3400);
+  } catch {
+    return fallback.slice(0, 3400);
+  }
+}
