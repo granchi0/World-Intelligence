@@ -1,5 +1,5 @@
 import type { Env, TelegramUpdate, RssItem } from "./types";
-import { collectRss } from "./sources";
+import { collectRss, collectRssSearch } from "./sources";
 import { summarizeBatch } from "./ai";
 import { answerCallback, articleMessage, sendMessage } from "./telegram";
 import { briefingSlot, localRomeParts } from "./util";
@@ -115,7 +115,7 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
     await sendMessage(env, chatId,
       "<b>World Intelligence</b>\nLa tua agenzia stampa personale.\n\n" +
       "/briefing — ultime notizie raccolte\n/cerca argomento — ricerca e approfondimento (pipeline web in attivazione).");
-  } else if (/^\\/briefing(\\s|$)/i.test(text)) {
+  } else if (/^\/briefing(\s|$)/i.test(text)) {
     let rows = await env.DB.prepare(
       "SELECT id,title,summary,source,url,category,importance FROM articles ORDER BY discovered_at DESC LIMIT 8"
     ).all<any>();
@@ -137,8 +137,37 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
       await sendMessage(env, chatId, `<b>WORLD INTELLIGENCE</b>\\nHo trovato ${rows.results.length} notizie:`);
       for (const row of rows.results) await sendMessage(env, chatId, articleMessage(row));
     }
-  } else if (/^\/cerca\s+/i.test(text)) {
-    await sendMessage(env, chatId, "La ricerca web approfondita è in fase di attivazione. Non voglio fornirti risposte non verificate o fingere di aver consultato fonti aggiornate.");
+  } else if (/^\/cerca(?:@\w+)?(?:\s|$)/i.test(text)) {
+    const query = text.replace(/^\/cerca(?:@\w+)?/i, "").trim();
+    if (!query) {
+      await sendMessage(env, chatId, "Scrivi un argomento dopo il comando. Esempio: /cerca intelligenza artificiale");
+      return;
+    }
+    if (query.length > 180) {
+      await sendMessage(env, chatId, "La ricerca è troppo lunga. Riassumi l'argomento in massimo 180 caratteri.");
+      return;
+    }
+    await sendMessage(env, chatId, "<b>World Intelligence</b>\nSto cercando notizie sull'argomento: " + query);
+    try {
+      const found = await collectRssSearch(query);
+      if (!found.length) {
+        await sendMessage(env, chatId, "Non ho trovato risultati nelle fonti RSS per questo argomento. Prova con parole chiave diverse.");
+        return;
+      }
+      const enriched = await summarizeBatch(env, found);
+      const output = found.map((item, index) => {
+        const ai = enriched.get(item.link);
+        return {
+          id: index + 1, title: item.title, summary: ai?.summary ?? item.description ?? "",
+          source: item.source, url: item.link, category: item.category,
+          importance: ai?.importance ?? 0
+        };
+      });
+      await sendMessage(env, chatId, "<b>Risultati della ricerca</b>\nHo trovato " + output.length + " notizie su: " + query);
+      for (const row of output) await sendMessage(env, chatId, articleMessage(row));
+    } catch {
+      await sendMessage(env, chatId, "La ricerca non è riuscita: la fonte RSS non risponde o è temporaneamente irraggiungibile. Riprova tra poco.");
+    }
   } else {
     await sendMessage(env, chatId, "Comando non riconosciuto. Usa /help.");
   }
