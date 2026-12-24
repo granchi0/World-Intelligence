@@ -137,7 +137,7 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
       await sendMessage(env, chatId, `<b>WORLD INTELLIGENCE</b>\\nHo trovato ${rows.results.length} notizie:`);
       for (const row of rows.results) await sendMessage(env, chatId, articleMessage(row));
     }
-  } else if (/^\\/fonti(?:@\\w+)?(?:\\s|$)/i.test(text)) {
+  } else if (/^\/fonti(?:@\w+)?(?:\s|$)/i.test(text)) {
     const pattern = `Ricerca: % · chat ${chatId}`;
     const latest = await env.DB.prepare(
       "SELECT category FROM articles WHERE category LIKE ? ORDER BY discovered_at DESC LIMIT 1"
@@ -150,8 +150,8 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
       "SELECT title,source,url FROM articles WHERE category=? ORDER BY discovered_at DESC LIMIT 12"
     ).bind(latest.category).all<{ title: string; source: string; url: string }>();
     await sendMessage(env, chatId, rows.results.length ? sourcesMessage(rows.results) : "Non trovo più i collegamenti di quella ricerca.");
-  } else if (/^\\/cerca(?:@\\w+)?(?:\\s|$)/i.test(text)) {
-    const query = text.replace(/^\\/cerca(?:@\\w+)?/i, "").trim();
+  } else if (/^\/cerca(?:@\w+)?(?:\s|$)/i.test(text)) {
+    const query = text.replace(/^\/cerca(?:@\w+)?/i, "").trim();
     if (!query) {
       await sendMessage(env, chatId, "Scrivi un argomento dopo il comando. Esempio: /cerca intelligenza artificiale");
       return;
@@ -185,9 +185,10 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
       const recap = await createResearchRecap(env, query, output);
       await sendMessage(env, chatId, researchRecapMessage(query, recap));
     } catch {
-      await sendMessage(env, chatId, "La ricerca non è riuscita: la fonte RSS non risponde o è temporaneamente irraggiungibile. Riprova tra poco.");
+    } catch (error) {
+      console.error("World Intelligence /cerca failed:", error instanceof Error ? error.message : String(error));
+      await sendMessage(env, chatId, "La ricerca si è interrotta durante il recupero o l’elaborazione dei risultati. Ho registrato l’errore tecnico per poterlo correggere; riprova tra poco.");
     }
-  } else {
     await sendMessage(env, chatId, "Comando non riconosciuto. Usa /help.");
   }
 }
