@@ -33,13 +33,13 @@ export async function collectRss(): Promise<RssItem[]> {
       });
       if (!response.ok) continue;
       const xml = await response.text();
-      const items = xml.match(/<item>[\s\S]*?<\/item>/gi) ?? [];
+  const items = xml.match(/<item>[\s\S]*?<\/item>/gi) ?? [];
       for (const raw of items.slice(0, 15)) {
         const title = tag(raw, "title");
-        const link = raw.match(/<link>([\s\S]*?)<\/link>/i)?.[1]?.trim() ?? "";
+    const link = raw.match(/<link>([\s\S]*?)<\/link>/i)?.[1]?.trim() ?? "";
         const pub = tag(raw, "pubDate");
         const description = tag(raw, "description").slice(0, 1400);
-        if (!title || !/^https?:\/\//i.test(link)) continue;
+    if (!title || !/^https?:\/\//i.test(link)) continue;
         results.push({
           title, link, source: "Google News RSS",
           publishedAt: pub ? new Date(pub).toISOString() : null,
@@ -61,14 +61,14 @@ export async function collectRssSearch(query: string): Promise<RssItem[]> {
   });
   if (!response.ok) throw new Error("RSS search failed: " + response.status);
   const xml = await response.text();
-  const items = xml.match(/<item>[\\s\\S]*?<\\/item>/gi) ?? [];
+  const items = xml.match(/<item>[\s\S]*?<\/item>/gi) ?? [];
   const results: RssItem[] = [];
   for (const raw of items.slice(0, 12)) {
     const title = tag(raw, "title");
-    const link = raw.match(/<link>([\\s\\S]*?)<\\/link>/i)?.[1]?.trim() ?? "";
+    const link = raw.match(/<link>([\s\S]*?)<\/link>/i)?.[1]?.trim() ?? "";
     const pub = tag(raw, "pubDate");
     const description = tag(raw, "description").slice(0, 1400);
-    if (!title || !/^https?:\\/\\//i.test(link)) continue;
+    if (!title || !/^https?:\/\//i.test(link)) continue;
     results.push({
       title, link, source: "Google News RSS",
       publishedAt: pub ? new Date(pub).toISOString() : null,
