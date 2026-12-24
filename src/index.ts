@@ -29,32 +29,67 @@ async function ingest(env: Env): Promise<number> {
 }
 
 async function deliverBriefing(env: Env, date: string, slot: string): Promise<void> {
+  const startedAt = new Date().toISOString();
   const claimed = await env.DB.prepare(
     "INSERT OR IGNORE INTO briefing_runs (local_date,slot,started_at,status) VALUES (?,?,?,'running')"
-  ).bind(date, slot, new Date().toISOString()).run();
-  if (!claimed.meta.changes) return;
-  const windowMinutes = slot === "0645" ? 705 : slot === "1400" ? 435 : 300;
-  const rows = await env.DB.prepare(
-    "SELECT id,title,summary,source,url,category,importance FROM articles WHERE sent_at IS NULL AND julianday(discovered_at) >= julianday('now', ?) ORDER BY importance DESC, discovered_at DESC LIMIT 12"
-  ).bind(`-${windowMinutes} minutes`).all<any>();
-  const chatId = env.TELEGRAM_CHAT_ID;
-  if (!chatId) {
-    await env.DB.prepare("UPDATE briefing_runs SET status='skipped',completed_at=? WHERE local_date=? AND slot=?")
-      .bind(new Date().toISOString(), date, slot).run();
-    return;
+  ).bind(date, slot, startedAt).run();
+
+  if (!claimed.meta.changes) {
+    const existing = await env.DB.prepare(
+      "SELECT status,started_at FROM briefing_runs WHERE local_date=? AND slot=?"
+    ).bind(date, slot).first<{ status: string; started_at: string }>();
+    if (!existing || existing.status === "completed" || existing.status === "skipped") return;
+    const isRecentRun = existing.status === "running" &&
+      (Date.now() - new Date(existing.started_at).getTime()) < 10 * 60 * 1000;
+    if (isRecentRun) return;
+    await env.DB.prepare(
+      "UPDATE briefing_runs SET started_at=?,completed_at=NULL,status='running' WHERE local_date=? AND slot=?"
+    ).bind(startedAt, date, slot).run();
   }
-  if (!rows.results.length) {
-    await sendMessage(env, chatId, "<b>World Intelligence</b>\nNessuna nuova notizia raccolta in questa finestra.");
-  } else {
-    await sendMessage(env, chatId, `<b>WORLD INTELLIGENCE · ${slot.slice(0,2)}:${slot.slice(2)}</b>\n${rows.results.length} notizie selezionate.`);
+
+  try {
+    const chatRows = await env.DB.prepare("SELECT chat_id FROM telegram_chats").all<{ chat_id: string }>();
+    const recipients = new Set((chatRows.results ?? []).map(row => String(row.chat_id)));
+    if (env.TELEGRAM_CHAT_ID) recipients.add(String(env.TELEGRAM_CHAT_ID));
+
+    if (recipients.size === 0) {
+      await env.DB.prepare(
+        "UPDATE briefing_runs SET status='skipped',completed_at=? WHERE local_date=? AND slot=?"
+      ).bind(new Date().toISOString(), date, slot).run();
+      return;
+    }
+
+    const windowMinutes = slot === "0645" ? 705 : slot === "1400" ? 435 : 300;
+    const rows = await env.DB.prepare(
+      "SELECT id,title,summary,source,url,category,importance FROM articles WHERE sent_at IS NULL AND julianday(discovered_at) >= julianday('now', ?) ORDER BY importance DESC, discovered_at DESC LIMIT 12"
+    ).bind(`-${windowMinutes} minutes`).all<any>();
+
+    for (const chatId of recipients) {
+      if (!rows.results.length) {
+        await sendMessage(env, chatId, "<b>World Intelligence</b>\\nNessuna nuova notizia raccolta in questa finestra.");
+        continue;
+      }
+      await sendMessage(env, chatId,
+        `<b>WORLD INTELLIGENCE · ${slot.slice(0, 2)}:${slot.slice(2)}</b>\\n${rows.results.length} notizie selezionate.`);
+      for (const row of rows.results) {
+        await sendMessage(env, chatId, articleMessage(row));
+      }
+    }
+
+    // Mark articles as sent only after every registered chat has received the briefing.
     for (const row of rows.results) {
-      await sendMessage(env, chatId, articleMessage(row));
       await env.DB.prepare("UPDATE articles SET sent_at=? WHERE id=?")
         .bind(new Date().toISOString(), row.id).run();
     }
+    await env.DB.prepare(
+      "UPDATE briefing_runs SET status='completed',completed_at=? WHERE local_date=? AND slot=?"
+    ).bind(new Date().toISOString(), date, slot).run();
+  } catch (error) {
+    await env.DB.prepare(
+      "UPDATE briefing_runs SET status='failed',completed_at=? WHERE local_date=? AND slot=?"
+    ).bind(new Date().toISOString(), date, slot).run();
+    throw error;
   }
-  await env.DB.prepare("UPDATE briefing_runs SET status='completed',completed_at=? WHERE local_date=? AND slot=?")
-    .bind(new Date().toISOString(), date, slot).run();
 }
 
 async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
