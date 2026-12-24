@@ -114,7 +114,7 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
   if (/^\/(start|help)(\s|$)/i.test(text)) {
     await sendMessage(env, chatId,
       "<b>World Intelligence</b>\nLa tua agenzia stampa personale.\n\n" +
-      "/briefing — ultime notizie raccolte\n/cerca argomento — ricerca e approfondimento (pipeline web in attivazione).");
+      "/briefing — ultime notizie raccolte\n/cerca argomento — ricerca e recap ragionato\n/fonti — link agli articoli dell’ultima ricerca.");
   } else if (/^\/briefing(\s|$)/i.test(text)) {
     let rows = await env.DB.prepare(
       "SELECT id,title,summary,source,url,category,importance FROM articles ORDER BY discovered_at DESC LIMIT 8"
