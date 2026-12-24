@@ -18,20 +18,20 @@ function stripHtml(input: string): string {
 }
 
 function tag(xml: string, name: string): string {
-  const re = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${name}>`, "i");
+  const re = new RegExp(\`<\${name}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/\${name}>\`, "i");
   const m = xml.match(re);
   return m ? stripHtml(m[1].replace(/<!\[CDATA\[|\]\]>/g, "")) : "";
 }
 
 function parseRss(xml: string, source: string, category: string): RssItem[] {
-  const items = xml.match(/<item(?:\\s[^>]*)?>[\\s\\S]*?<\\/item>/gi) ?? [];
+  const items = xml.match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/gi) ?? [];
   const results: RssItem[] = [];
   for (const raw of items.slice(0, 15)) {
     const title = tag(raw, "title");
-    const link = raw.match(/<link(?:\\s[^>]*)?>([\\s\\S]*?)<\\/link>/i)?.[1]?.trim() ?? "";
+    const link = raw.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i)?.[1]?.trim() ?? "";
     const pub = tag(raw, "pubDate");
     const description = tag(raw, "description").slice(0, 1400);
-    if (!title || !/^https?:\\/\\//i.test(link)) continue;
+    if (!title || !/^https?:\/\//i.test(link)) continue;
     results.push({
       title, link, source,
       publishedAt: pub && !Number.isNaN(Date.parse(pub)) ? new Date(pub).toISOString() : null,
@@ -56,8 +56,8 @@ export async function collectRss(): Promise<RssItem[]> {
   for (const feed of FEEDS) {
     const q = encodeURIComponent(feed.query);
     const candidates = [
-      { url: `https://news.google.com/rss/search?q=${q}&hl=it&gl=IT&ceid=IT:it`, source: "Google News RSS" },
-      { url: `https://www.bing.com/news/search?q=${q}&format=rss&setlang=it-IT`, source: "Bing News RSS" }
+      { url: \`https://news.google.com/rss/search?q=\${q}&hl=it&gl=IT&ceid=IT:it\`, source: "Google News RSS" },
+      { url: \`https://www.bing.com/news/search?q=\${q}&format=rss&setlang=it-IT\`, source: "Bing News RSS" }
     ];
     for (const candidate of candidates) {
       try {
@@ -80,11 +80,11 @@ export async function collectRssSearch(query: string): Promise<RssItem[]> {
   const q = encodeURIComponent(query);
   const candidates = [
     {
-      url: `https://news.google.com/rss/search?q=${q}&hl=it&gl=IT&ceid=IT:it`,
+      url: \`https://news.google.com/rss/search?q=\${q}&hl=it&gl=IT&ceid=IT:it\`,
       source: "Google News RSS"
     },
     {
-      url: `https://www.bing.com/news/search?q=${q}&format=rss&setlang=it-IT`,
+      url: \`https://www.bing.com/news/search?q=\${q}&format=rss&setlang=it-IT\`,
       source: "Bing News RSS"
     }
   ];
@@ -96,7 +96,7 @@ export async function collectRssSearch(query: string): Promise<RssItem[]> {
     try {
       const response = await fetchFeed(candidate.url);
       if (!response.ok) {
-        errors.push(`${candidate.source}: HTTP ${response.status}`);
+        errors.push(\`\${candidate.source}: HTTP \${response.status}\`);
         continue;
       }
       const parsed = parseRss(await response.text(), candidate.source, "Ricerca: " + query.slice(0, 80));
@@ -108,7 +108,7 @@ export async function collectRssSearch(query: string): Promise<RssItem[]> {
       }
       if (combined.length >= 12) break;
     } catch (error) {
-      errors.push(`${candidate.source}: ${error instanceof Error ? error.message : String(error)}`);
+      errors.push(\`\${candidate.source}: \${error instanceof Error ? error.message : String(error)}\`);
     }
   }
 
