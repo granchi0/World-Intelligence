@@ -35,7 +35,7 @@ async function deliverBriefing(env: Env, date: string, slot: string): Promise<vo
   if (!claimed.meta.changes) return;
   const windowMinutes = slot === "0645" ? 705 : slot === "1400" ? 435 : 300;
   const rows = await env.DB.prepare(
-    "SELECT id,title,summary,source,url,category,importance FROM articles WHERE sent_at IS NULL AND discovered_at >= datetime('now', ?) ORDER BY importance DESC, discovered_at DESC LIMIT 12"
+    "SELECT id,title,summary,source,url,category,importance FROM articles WHERE sent_at IS NULL AND julianday(discovered_at) >= julianday('now', ?) ORDER BY importance DESC, discovered_at DESC LIMIT 12"
   ).bind(`-${windowMinutes} minutes`).all<any>();
   const chatId = env.TELEGRAM_CHAT_ID;
   if (!chatId) {
