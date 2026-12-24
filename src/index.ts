@@ -160,7 +160,7 @@ async function handleTelegram(env: Env, update: TelegramUpdate): Promise<void> {
       await sendMessage(env, chatId, "La ricerca è troppo lunga. Riassumi l'argomento in massimo 180 caratteri.");
       return;
     }
-    await sendMessage(env, chatId, "<b>World Intelligence</b>\\nSto analizzando le notizie su: " + query);
+    await sendMessage(env, chatId, "<b>World Intelligence</b>\nSto analizzando le notizie su: " + query);
     try {
       const found = await collectRssSearch(query);
       if (!found.length) {
